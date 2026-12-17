@@ -28,6 +28,33 @@ driver = webdriver.Chrome(service=service, options=chrome_options)
 
 new_data = []
 
+
+# ── 진단 로그 ────────────────────────────────────────────────
+_cur = {"name": None, "start": 0}
+def _mark(name):
+    if _cur["name"]:
+        print(f"   ↳ [{_cur['name']}] 최종 수집: {len(new_data) - _cur['start']}건")
+    _cur["name"], _cur["start"] = name, len(new_data)
+    if name:
+        print(f"🔎 {name} 수집 중...")
+
+def diag(rows):
+    try:
+        print(f"   · 페이지 제목: {driver.title!r} / 현재 URL: {driver.current_url}")
+    except Exception as e:
+        print(f"   · 페이지 정보 확인 실패: {e}")
+    print(f"   · 찾은 목록 줄 수: {len(rows)}")
+    for r in rows[:3]:
+        try:
+            print("     - " + r.text.replace("\n", " | ")[:150])
+        except Exception:
+            pass
+    if not rows:
+        try:
+            print("   · 본문 앞부분: " + driver.find_element(By.TAG_NAME, "body").text.replace("\n", " ")[:200])
+        except Exception:
+            pass
+
 # ── 키워드 필터 ──────────────────────────────────────────────
 KEYWORDS = [
     '마케팅', '디지털마케팅', '온라인마케팅', '광고', '홍보', '판로', '판로개척',
@@ -54,11 +81,12 @@ def normalize_date(text):
     return sorted(list(set(results)))
 
 # ── 1. 중소벤처기업부 ────────────────────────────────────────
-print("🔎 중기부 수집 중...")
+_mark("중기부")
 try:
     driver.get("https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310")
     time.sleep(3)
     rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
+    diag(rows)
     for row in rows:
         try:
             cols = row.find_elements(By.TAG_NAME, "td")
@@ -80,11 +108,12 @@ except Exception as e:
     print(f"중기부 오류: {e}")
 
 # ── 2. 기업마당 ──────────────────────────────────────────────
-print("🔎 기업마당 수집 중...")
+_mark("기업마당")
 try:
     driver.get("https://www.bizinfo.go.kr/sii/siia/selectSIIA200List.do")
     time.sleep(3)
     rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
+    diag(rows)
     for row in rows:
         try:
             cols = row.find_elements(By.TAG_NAME, "td")
@@ -107,11 +136,12 @@ except Exception as e:
     print(f"기업마당 오류: {e}")
 
 # ── 3. 콘텐츠진흥원 ─────────────────────────────────────────
-print("🔎 콘진원 수집 중...")
+_mark("콘진원")
 try:
     driver.get("https://www.kocca.kr/kocca/pims/list.do?menuNo=204104")
     time.sleep(3)
     rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
+    diag(rows)
     for row in rows:
         try:
             cols = row.find_elements(By.TAG_NAME, "td")
@@ -134,13 +164,14 @@ except Exception as e:
     print(f"콘진원 오류: {e}")
 
 # ── 4. NIPA (정보통신산업진흥원) ─────────────────────────────
-print("🔎 NIPA 수집 중...")
+_mark("NIPA")
 try:
     for page in range(1, 4):
         driver.get(f"https://www.nipa.kr/home/2-2?curPage={page}")
         time.sleep(3)
         rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
         stop_page = False
+        diag(rows)
         for row in rows:
             try:
                 cols = row.find_elements(By.TAG_NAME, "td")
@@ -172,7 +203,7 @@ except Exception as e:
     print(f"NIPA 오류: {e}")
 
 # ── 5. 판판대로 (중소기업유통센터) ──────────────────────────
-print("🔎 판판대로 수집 중...")
+_mark("판판대로")
 try:
     for page in range(1, 4):
         url = f"https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do?pageIndex={page}"
@@ -180,6 +211,7 @@ try:
         time.sleep(4)
         items = driver.find_elements(By.CSS_SELECTOR, "ul.board-list li, table tbody tr, .card-item, .list-item")
         stop_page = False
+        diag(items)
         for item in items:
             try:
                 title_el = item.find_element(By.CSS_SELECTOR, "a")
@@ -211,7 +243,7 @@ except Exception as e:
     print(f"판판대로 오류: {e}")
 
 # ── 6. 창업진흥원 (KISED) ────────────────────────────────────
-print("🔎 창업진흥원 수집 중...")
+_mark("창업진흥원")
 try:
     for page in range(1, 4):
         driver.get(f"https://www.kised.or.kr/board.es?mid=a10303000000&bid=0005&nPage={page}")
@@ -220,6 +252,7 @@ try:
         if not items:
             items = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
         stop_page = False
+        diag(items)
         for item in items:
             try:
                 title_el = item.find_element(By.CSS_SELECTOR, "a")
@@ -249,6 +282,7 @@ try:
 except Exception as e:
     print(f"창업진흥원 오류: {e}")
 
+_mark(None)
 driver.quit()
 print(f"✅ 오늘 신규 수집: {len(new_data)}건")
 
