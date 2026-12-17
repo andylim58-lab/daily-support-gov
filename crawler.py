@@ -164,7 +164,34 @@ def crawl_kstartup():
             add("K-Startup", tit.get_text(), reg.group(1) if reg else None,
                 end.group(1) if end else "상세확인", url)
 
-# ── 5. NIPA (정보통신산업진흥원) · 6. 판판대로: 브라우저 필요 ──
+# ── 5. 한국중소벤처기업유통원 (입찰정보) ──────────────────────
+def crawl_kodma():
+    for page in range(1, 4):
+        s = get_soup("https://www.kodma.or.kr/bid/list.do?key=2409240030"
+                     f"&pageIndex={page}&orderBy=regYmd+desc")
+        rows = [r for r in s.select("div.list-row") if "table-title" not in (r.get("class") or [])]
+        if not rows:
+            break
+        for row in rows:
+            a = row.select_one("div.title a")
+            if not a:
+                continue
+            m = re.search(r"goView\('(\d+)'\)", a.get("onclick", ""))
+            bid = m.group(1) if m else ""
+            url = (f"https://www.kodma.or.kr/bid/view.do?bidSn={bid}&key=2409240030"
+                   if bid else "https://www.kodma.or.kr/bid/list.do?key=2409240030")
+            # 공고번호 앞 6자리가 등록일(YYMMDD)
+            post_date = None
+            if len(bid) >= 6:
+                post_date = f"20{bid[0:2]}-{bid[2:4]}-{bid[4:6]}"
+            end = row.select_one("div.date")
+            prog = row.select_one("div.progress")
+            deadline = clean(end.get_text()) if end else "상세확인"
+            if prog and clean(prog.get_text()):
+                deadline = f"{deadline} ({clean(prog.get_text())})"
+            add("중소기업유통원", a.get_text(), post_date, deadline, url)
+
+# ── 6. NIPA (정보통신산업진흥원) · 6. 판판대로: 브라우저 필요 ──
 def make_driver():
     o = Options()
     for arg in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
@@ -218,6 +245,7 @@ run("중기부", crawl_mss)
 run("기업마당", crawl_bizinfo)
 run("콘진원", crawl_kocca)
 run("K-Startup", crawl_kstartup)
+run("중소기업유통원", crawl_kodma)
 try:
     driver = make_driver()
     run("NIPA", crawl_nipa)
