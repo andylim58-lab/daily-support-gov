@@ -10,6 +10,5 @@ jobs:
         with:
           python-version: '3.11'
       - run: |
-          sudo apt-get update && sudo apt-get install -y google-chrome-stable
-          pip install requests beautifulsoup4 selenium webdriver-manager
+          pip install requests
       - run: python probe.py
