@@ -194,10 +194,23 @@ def crawl_kodma():
                 post_date = f"20{bid[0:2]}-{bid[2:4]}-{bid[4:6]}"
             end = row.select_one("div.date")
             prog = row.select_one("div.progress")
+            # 이미 마감된 입찰은 제외
+            if prog and "마감" in prog.get_text():
+                stats.setdefault("중소기업유통원", {"읽음": 0, "키워드제외": 0, "기간제외": 0, "수집": 0})
+                stats["중소기업유통원"]["읽음"] += 1
+                stats["중소기업유통원"]["기간제외"] += 1
+                continue
             deadline = clean(end.get_text()) if end else "상세확인"
             if prog and clean(prog.get_text()):
                 deadline = f"{deadline} ({clean(prog.get_text())})"
-            add("중소기업유통원", a.get_text(), post_date, deadline, url)
+            # 기관명(중소벤처기업'유통'원) 때문에 '유통' 키워드가 잘못 걸리지 않도록 기관명을 빼고 판단
+            title = clean(a.get_text())
+            if not is_relevant(re.sub(r"(한국)?중소벤처기업유통원", "", title)):
+                stats.setdefault("중소기업유통원", {"읽음": 0, "키워드제외": 0, "기간제외": 0, "수집": 0})
+                stats["중소기업유통원"]["읽음"] += 1
+                stats["중소기업유통원"]["키워드제외"] += 1
+                continue
+            add("중소기업유통원", title, post_date, deadline, url)
 
 # ── 6. NIPA (정보통신산업진흥원) · 7. 판판대로: 브라우저 필요 ──
 def make_driver():
