@@ -3,6 +3,9 @@ import re
 import json
 import os
 from datetime import datetime, timedelta
+
+import requests
+from bs4 import BeautifulSoup
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
@@ -14,46 +17,10 @@ today = datetime.today()
 cutoff_date = (today - timedelta(days=30)).strftime("%Y-%m-%d")
 today_str = today.strftime("%Y-%m-%d")
 
-# ── Chrome 설정 ──────────────────────────────────────────────
-chrome_options = Options()
-chrome_options.add_argument("--headless=new")
-chrome_options.add_argument("--no-sandbox")
-chrome_options.add_argument("--disable-dev-shm-usage")
-chrome_options.add_argument("--window-size=1920,1080")
-chrome_options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-chrome_options.binary_location = "/usr/bin/google-chrome"
-
-service = Service(ChromeDriverManager().install())
-driver = webdriver.Chrome(service=service, options=chrome_options)
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+HEADERS = {"User-Agent": UA}
 
 new_data = []
-
-
-# ── 진단 로그 ────────────────────────────────────────────────
-_cur = {"name": None, "start": 0}
-def _mark(name):
-    if _cur["name"]:
-        print(f"   ↳ [{_cur['name']}] 최종 수집: {len(new_data) - _cur['start']}건")
-    _cur["name"], _cur["start"] = name, len(new_data)
-    if name:
-        print(f"🔎 {name} 수집 중...")
-
-def diag(rows):
-    try:
-        print(f"   · 페이지 제목: {driver.title!r} / 현재 URL: {driver.current_url}")
-    except Exception as e:
-        print(f"   · 페이지 정보 확인 실패: {e}")
-    print(f"   · 찾은 목록 줄 수: {len(rows)}")
-    for r in rows[:3]:
-        try:
-            print("     - " + r.text.replace("\n", " | ")[:150])
-        except Exception:
-            pass
-    if not rows:
-        try:
-            print("   · 본문 앞부분: " + driver.find_element(By.TAG_NAME, "body").text.replace("\n", " ")[:200])
-        except Exception:
-            pass
 
 # ── 키워드 필터 ──────────────────────────────────────────────
 KEYWORDS = [
@@ -69,7 +36,7 @@ def is_relevant(title):
 
 # ── 날짜 정규화 ──────────────────────────────────────────────
 def normalize_date(text):
-    matches = re.findall(r'\d{2,4}[-./]\d{1,2}[-./]\d{1,2}', text)
+    matches = re.findall(r'\d{2,4}[-./]\d{1,2}[-./]\d{1,2}', text or "")
     results = []
     for d in matches:
         parts = re.split(r'[-./]', d)
@@ -80,210 +47,185 @@ def normalize_date(text):
             results.append(f"{y}-{m.zfill(2)}-{dd.zfill(2)}")
     return sorted(list(set(results)))
 
-# ── 1. 중소벤처기업부 ────────────────────────────────────────
-_mark("중기부")
-try:
-    driver.get("https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310")
-    time.sleep(3)
-    rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
-    diag(rows)
-    for row in rows:
-        try:
-            cols = row.find_elements(By.TAG_NAME, "td")
-            if len(cols) < 3:
-                continue
-            title_el = row.find_element(By.CSS_SELECTOR, "td a")
-            title = title_el.text.strip()
-            if not title or not is_relevant(title):
-                continue
-            href = title_el.get_attribute("href") or "https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310"
-            post_date = normalize_date(cols[-1].text.strip())
-            post_date = post_date[0] if post_date else today_str
-            if post_date < cutoff_date:
-                continue
-            new_data.append({"title": title, "source": "중기부", "post_date": post_date, "deadline": "상세확인", "url": href})
-        except:
-            continue
-except Exception as e:
-    print(f"중기부 오류: {e}")
+def clean(text):
+    return re.sub(r"\s+", " ", text or "").strip()
 
-# ── 2. 기업마당 ──────────────────────────────────────────────
-_mark("기업마당")
-try:
-    driver.get("https://www.bizinfo.go.kr/sii/siia/selectSIIA200List.do")
-    time.sleep(3)
-    rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
-    diag(rows)
-    for row in rows:
-        try:
-            cols = row.find_elements(By.TAG_NAME, "td")
-            if len(cols) < 4:
-                continue
-            title_el = row.find_element(By.CSS_SELECTOR, "td a")
-            title = title_el.text.strip()
-            if not title or not is_relevant(title):
-                continue
-            href = title_el.get_attribute("href") or "https://www.bizinfo.go.kr"
-            post_date = normalize_date(cols[2].text.strip())
-            post_date = post_date[0] if post_date else today_str
-            deadline = cols[3].text.strip()[:10] if len(cols) > 3 else "상세확인"
-            if post_date < cutoff_date:
-                continue
-            new_data.append({"title": title, "source": "기업마당", "post_date": post_date, "deadline": deadline, "url": href})
-        except:
-            continue
-except Exception as e:
-    print(f"기업마당 오류: {e}")
+# ── 수집 결과 기록 (사이트별 진단 로그) ──────────────────────
+stats = {}
 
-# ── 3. 콘텐츠진흥원 ─────────────────────────────────────────
-_mark("콘진원")
-try:
-    driver.get("https://www.kocca.kr/kocca/pims/list.do?menuNo=204104")
-    time.sleep(3)
-    rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
-    diag(rows)
-    for row in rows:
-        try:
-            cols = row.find_elements(By.TAG_NAME, "td")
-            if len(cols) < 3:
-                continue
-            title_el = row.find_element(By.CSS_SELECTOR, "td a")
-            title = title_el.text.strip()
-            if not title or not is_relevant(title):
-                continue
-            href = title_el.get_attribute("href") or "https://www.kocca.kr"
-            post_date = normalize_date(cols[1].text.strip())
-            post_date = post_date[0] if post_date else today_str
-            deadline = cols[2].text.strip()[:10] if len(cols) > 2 else "상세확인"
-            if post_date < cutoff_date:
-                continue
-            new_data.append({"title": title, "source": "콘진원", "post_date": post_date, "deadline": deadline, "url": href})
-        except:
-            continue
-except Exception as e:
-    print(f"콘진원 오류: {e}")
+def add(source, title, post_date, deadline, url):
+    """필터(키워드·30일 이내)를 통과하면 new_data에 추가하고, 사이트별 통계를 남긴다."""
+    st = stats.setdefault(source, {"읽음": 0, "키워드제외": 0, "기간제외": 0, "수집": 0})
+    st["읽음"] += 1
+    title = clean(title)
+    if not title or not is_relevant(title):
+        st["키워드제외"] += 1
+        return
+    post_date = post_date or today_str
+    if post_date < cutoff_date:
+        st["기간제외"] += 1
+        return
+    st["수집"] += 1
+    new_data.append({"title": title, "source": source, "post_date": post_date,
+                     "deadline": deadline or "상세확인", "url": url})
 
-# ── 4. NIPA (정보통신산업진흥원) ─────────────────────────────
-_mark("NIPA")
-try:
+def get_soup(url):
+    r = requests.get(url, headers=HEADERS, timeout=30)
+    r.raise_for_status()
+    return BeautifulSoup(r.text, "html.parser")
+
+def run(name, func):
+    print(f"🔎 {name} 수집 중...")
+    try:
+        func()
+    except Exception as e:
+        print(f"   ⚠️ {name} 오류: {type(e).__name__}: {str(e)[:200]}")
+    st = stats.get(name, {"읽음": 0})
+    print(f"   ↳ [{name}] " + ", ".join(f"{k} {v}" for k, v in st.items()))
+    if st.get("읽음", 0) == 0:
+        print(f"   ❗ [{name}] 목록을 하나도 읽지 못했습니다. 사이트 구조 변경 또는 접속 문제를 확인하세요.")
+
+# ── 1. 중소벤처기업부 (사업공고) ─────────────────────────────
+def crawl_mss():
     for page in range(1, 4):
-        driver.get(f"https://www.nipa.kr/home/2-2?curPage={page}")
-        time.sleep(3)
-        rows = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
-        stop_page = False
-        diag(rows)
-        for row in rows:
-            try:
-                cols = row.find_elements(By.TAG_NAME, "td")
-                if len(cols) < 3:
-                    continue
-                title_el = row.find_element(By.CSS_SELECTOR, "td a")
-                title = title_el.text.strip()
-                if not title or not is_relevant(title):
-                    continue
-                href = title_el.get_attribute("href") or "https://www.nipa.kr/home/2-2"
-                post_date = normalize_date(cols[-1].text.strip())
-                post_date = post_date[0] if post_date else today_str
-                if post_date < cutoff_date:
-                    stop_page = True
-                    continue
-                deadline_text = cols[1].text.strip() if len(cols) > 1 else "상세확인"
-                new_data.append({
-                    "title": title,
-                    "source": "NIPA",
-                    "post_date": post_date,
-                    "deadline": deadline_text,
-                    "url": href
-                })
-            except:
+        s = get_soup(f"https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310&pageIndex={page}")
+        for tr in s.select("table tbody tr"):
+            a = tr.select_one("td.subject a")
+            if not a:
                 continue
-        if stop_page:
+            title = a.get("title") or a.get_text()
+            m = re.search(r"doBbsFView\('(\d+)','(\d+)'", tr.get("onclick", ""))
+            url = (f"https://www.mss.go.kr/site/smba/ex/bbs/View.do?cbIdx={m.group(1)}&bcIdx={m.group(2)}"
+                   if m else "https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310")
+            # 등록일: 제목 칸 밖의 날짜만 있는 칸
+            post_date = None
+            for td in tr.find_all("td", recursive=False):
+                t = clean(td.get_text())
+                if re.fullmatch(r"\d{4}[-.]\d{1,2}[-.]\d{1,2}", t):
+                    post_date = normalize_date(t)[0]
+            period = ""
+            for dl in tr.select("div.tableInfoBox dl"):
+                if "신청기간" in dl.get_text():
+                    period = clean(dl.dd.get_text()) if dl.dd else ""
+            ds = normalize_date(period)
+            add("중기부", title, post_date, ds[-1] if ds else (period or "상세확인"), url)
+
+# ── 2. 기업마당 (지원사업 공고) ──────────────────────────────
+def crawl_bizinfo():
+    for page in range(1, 7):
+        s = get_soup(f"https://www.bizinfo.go.kr/sii/siia/selectSIIA200View.do?rows=15&cpage={page}")
+        for tr in s.select("table tbody tr"):
+            tds = tr.find_all("td", recursive=False)
+            a = tr.select_one("td a")
+            if not a or len(tds) < 7:
+                continue
+            url = "https://www.bizinfo.go.kr" + a["href"] if a.get("href", "").startswith("/") else a.get("href")
+            post = normalize_date(tds[6].get_text())
+            period = normalize_date(tds[3].get_text())
+            add("기업마당", a.get_text(), post[0] if post else None,
+                period[-1] if period else clean(tds[3].get_text()), url)
+
+# ── 3. 한국콘텐츠진흥원 ─────────────────────────────────────
+def crawl_kocca():
+    for page in range(1, 4):
+        s = get_soup(f"https://www.kocca.kr/kocca/pims/list.do?menuNo=204104&pageIndex={page}")
+        rows = s.select("table tbody tr")
+        if not rows:
             break
-except Exception as e:
-    print(f"NIPA 오류: {e}")
+        for tr in rows:
+            a = tr.select_one("td a")
+            if not a:
+                continue
+            post = normalize_date(clean(tr.select_one("td[data-label='공고일']").get_text()) if tr.select_one("td[data-label='공고일']") else "")
+            per_td = tr.select_one("td[data-label='접수기간']")
+            period = normalize_date(per_td.get_text()) if per_td else []
+            add("콘진원", a.get_text(), post[0] if post else None,
+                period[-1] if period else "상세확인", "https://www.kocca.kr" + a["href"])
 
-# ── 5. 판판대로 (중소기업유통센터) ──────────────────────────
-_mark("판판대로")
-try:
+# ── 4. K-Startup (창업진흥원 운영 창업지원포털) ──────────────
+def crawl_kstartup():
+    base = "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do"
     for page in range(1, 4):
-        url = f"https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do?pageIndex={page}"
+        s = get_soup(f"{base}?page={page}")
+        boxes = s.select("div.middle")
+        if not boxes:
+            break
+        for mid in boxes:
+            a = mid.select_one("a")
+            tit = mid.select_one("p.tit")
+            if not a or not tit:
+                continue
+            m = re.search(r"go_view\((\d+)\)", a.get("href", ""))
+            url = f"{base}?schM=view&pbancSn={m.group(1)}" if m else base
+            item = mid.find_parent("li") or mid.parent
+            text = clean(item.get_text(" "))
+            reg = re.search(r"등록일자\s*(\d{4}-\d{2}-\d{2})", text)
+            end = re.search(r"마감일자\s*(\d{4}-\d{2}-\d{2})", text)
+            add("K-Startup", tit.get_text(), reg.group(1) if reg else None,
+                end.group(1) if end else "상세확인", url)
+
+# ── 5. NIPA (정보통신산업진흥원) · 6. 판판대로: 브라우저 필요 ──
+def make_driver():
+    o = Options()
+    for arg in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+                "--window-size=1920,1080", f"user-agent={UA}"]:
+        o.add_argument(arg)
+    o.binary_location = "/usr/bin/google-chrome"
+    d = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=o)
+    d.set_page_load_timeout(45)
+    return d
+
+driver = None
+
+def browser_get(url, wait=4):
+    try:
         driver.get(url)
-        time.sleep(4)
-        items = driver.find_elements(By.CSS_SELECTOR, "ul.board-list li, table tbody tr, .card-item, .list-item")
-        stop_page = False
-        diag(items)
-        for item in items:
-            try:
-                title_el = item.find_element(By.CSS_SELECTOR, "a")
-                title = title_el.text.strip()
-                if not title:
-                    title = item.find_element(By.CSS_SELECTOR, "strong, span.title, .tit").text.strip()
-                if not title or not is_relevant(title):
-                    continue
-                href = title_el.get_attribute("href") or url
-                full_text = item.text
-                dates = normalize_date(full_text)
-                post_date = dates[0] if dates else today_str
-                if post_date < cutoff_date:
-                    stop_page = True
-                    continue
-                deadline = dates[1] if len(dates) > 1 else "상세확인"
-                new_data.append({
-                    "title": title,
-                    "source": "판판대로",
-                    "post_date": post_date,
-                    "deadline": deadline,
-                    "url": href
-                })
-            except:
-                continue
-        if stop_page:
-            break
-except Exception as e:
-    print(f"판판대로 오류: {e}")
+    except Exception as e:
+        print(f"   · 페이지 로드 시간 초과(내용은 계속 확인): {str(e)[:80]}")
+    time.sleep(wait)
 
-# ── 6. 창업진흥원 (KISED) ────────────────────────────────────
-_mark("창업진흥원")
-try:
+def crawl_nipa():
     for page in range(1, 4):
-        driver.get(f"https://www.kised.or.kr/board.es?mid=a10303000000&bid=0005&nPage={page}")
-        time.sleep(3)
-        items = driver.find_elements(By.CSS_SELECTOR, ".board_list li")
-        if not items:
-            items = driver.find_elements(By.CSS_SELECTOR, "table tbody tr")
-        stop_page = False
-        diag(items)
-        for item in items:
-            try:
-                title_el = item.find_element(By.CSS_SELECTOR, "a")
-                title = title_el.text.strip()
-                if not title or not is_relevant(title):
-                    continue
-                href = title_el.get_attribute("href") or "https://www.kised.or.kr/board.es?mid=a10303000000&bid=0005"
-                full_text = item.text
-                dates = normalize_date(full_text)
-                post_date = dates[0] if dates else today_str
-                deadline = dates[1] if len(dates) > 1 else "상세확인"
-                if post_date < cutoff_date:
-                    stop_page = True
-                    continue
-                status = "종료" if "종료" in full_text else "진행중"
-                new_data.append({
-                    "title": title,
-                    "source": "창업진흥원",
-                    "post_date": post_date,
-                    "deadline": f"{deadline} ({status})",
-                    "url": href
-                })
-            except:
+        browser_get(f"https://www.nipa.kr/home/2-2?curPage={page}", 3)
+        for row in driver.find_elements(By.CSS_SELECTOR, "table tbody tr"):
+            cols = row.find_elements(By.TAG_NAME, "td")
+            if len(cols) < 3:
                 continue
-        if stop_page:
-            break
-except Exception as e:
-    print(f"창업진흥원 오류: {e}")
+            try:
+                a = row.find_element(By.CSS_SELECTOR, "td a")
+            except Exception:
+                continue
+            post = normalize_date(cols[-1].text)
+            add("NIPA", a.text, post[0] if post else None, clean(cols[1].text) or "상세확인",
+                a.get_attribute("href") or "https://www.nipa.kr/home/2-2")
 
-_mark(None)
-driver.quit()
+def crawl_fanfan():
+    url = "https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do"
+    browser_get(url, 6)
+    links = driver.find_elements(By.CSS_SELECTOR, "a.txt-title")
+    for a in links:
+        text = ""
+        try:
+            box = a.find_element(By.XPATH, "./ancestor::li[1]")
+            text = box.text
+        except Exception:
+            pass
+        ds = normalize_date(text)
+        add("판판대로", a.text, None, ds[-1] if ds else "상세확인", url)
+
+# ── 실행 ─────────────────────────────────────────────────────
+run("중기부", crawl_mss)
+run("기업마당", crawl_bizinfo)
+run("콘진원", crawl_kocca)
+run("K-Startup", crawl_kstartup)
+try:
+    driver = make_driver()
+    run("NIPA", crawl_nipa)
+    run("판판대로", crawl_fanfan)
+finally:
+    if driver:
+        driver.quit()
+
 print(f"✅ 오늘 신규 수집: {len(new_data)}건")
 
 # ── 누적 데이터 로드 및 병합 ─────────────────────────────────

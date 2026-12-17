@@ -27,7 +27,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install selenium webdriver-manager
+          pip install selenium webdriver-manager requests beautifulsoup4
 
       - name: Run crawler
         run: python crawler.py
