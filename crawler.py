@@ -312,7 +312,9 @@ else:
 
 # 제목 기준 중복 판단 (공백 차이는 무시)
 def title_key(title):
-    return re.sub(r"\s+", " ", title).strip()
+    # 띄어쓰기·끝의 '공고' 차이는 같은 공고로 본다 (사이트마다 제목 끝을 다르게 표기)
+    k = re.sub(r"\s+", "", title)
+    return re.sub(r"(공고)+$", "", k)
 
 # 기존 누적 데이터 중복 정리: 같은 제목은 가장 먼저 수집된(공고일이 가장 이른) 1건만 유지
 deduped = {}
