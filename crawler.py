@@ -69,10 +69,18 @@ def add(source, title, post_date, deadline, url):
     new_data.append({"title": title, "source": source, "post_date": post_date,
                      "deadline": deadline or "상세확인", "url": url})
 
-def get_soup(url):
-    r = requests.get(url, headers=HEADERS, timeout=30)
-    r.raise_for_status()
-    return BeautifulSoup(r.text, "html.parser")
+def get_soup(url, tries=4):
+    """접속이 일시적으로 끊기는 사이트가 있어 최대 4번까지 다시 시도한다."""
+    for i in range(tries):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=(20, 40))
+            r.raise_for_status()
+            return BeautifulSoup(r.text, "html.parser")
+        except Exception as e:
+            if i == tries - 1:
+                raise
+            print(f"   · 접속 재시도 {i + 1}/{tries - 1} ({type(e).__name__})")
+            time.sleep(10 * (i + 1))
 
 def run(name, func):
     print(f"🔎 {name} 수집 중...")
@@ -191,7 +199,7 @@ def crawl_kodma():
                 deadline = f"{deadline} ({clean(prog.get_text())})"
             add("중소기업유통원", a.get_text(), post_date, deadline, url)
 
-# ── 6. NIPA (정보통신산업진흥원) · 6. 판판대로: 브라우저 필요 ──
+# ── 6. NIPA (정보통신산업진흥원) · 7. 판판대로: 브라우저 필요 ──
 def make_driver():
     o = Options()
     for arg in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
