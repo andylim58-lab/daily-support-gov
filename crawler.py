@@ -212,7 +212,30 @@ def crawl_kodma():
                 continue
             add("중소기업유통원", title, post_date, deadline, url)
 
-# ── 6. NIPA (정보통신산업진흥원) · 7. 판판대로: 브라우저 필요 ──
+# ── 6. NIPA 사업관리시스템 (nxt.nipa.kr 사업공고) ─────────────
+def crawl_nipa_nxt():
+    page = "https://nxt.nipa.kr/pkg/bms/ann/ann2110/getOnload.do"
+    ss = requests.Session()
+    ss.headers["User-Agent"] = UA
+    ss.get(page, timeout=(20, 40))  # 세션 쿠키 받기
+    r = ss.post("https://nxt.nipa.kr/pkg/bms/ann/ann2110/getList.do",
+                headers={"Referer": page, "X-Requested-With": "XMLHttpRequest"}, timeout=(20, 60))
+    r.raise_for_status()
+    # 응답 형식: ▦dg_list_ann▩[ {...}, {...} ] (전체 공고가 한 번에 내려옴)
+    i = r.text.find("dg_list_ann")
+    if i < 0:
+        raise ValueError("공고 목록(dg_list_ann)을 찾지 못함")
+    items, _ = json.JSONDecoder().raw_decode(r.text[r.text.find("[", i):])
+    for it in items:
+        status = clean(it.get("BSNS_ANNC_RCPT_STAT_NM", ""))
+        end = normalize_date(it.get("BSNS_ANNC_RCPT_TO_DE", "") or it.get("BSNS_ANNC_TO_DT", ""))
+        deadline = end[0] if end else "상세확인"
+        if status:
+            deadline = f"{deadline} ({status})"
+        add("NIPA사업관리", it.get("BSNS_ANNC_NM", ""), (it.get("BSNS_ANNC_FRM_DT") or "")[:10] or None,
+            deadline, page)
+
+# ── 7. NIPA (정보통신산업진흥원) · 8. 판판대로: 브라우저 필요 ──
 def make_driver():
     o = Options()
     for arg in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
@@ -267,6 +290,7 @@ run("기업마당", crawl_bizinfo)
 run("콘진원", crawl_kocca)
 run("K-Startup", crawl_kstartup)
 run("중소기업유통원", crawl_kodma)
+run("NIPA사업관리", crawl_nipa_nxt)
 try:
     driver = make_driver()
     run("NIPA", crawl_nipa)
