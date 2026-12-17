@@ -1,62 +1,30 @@
-# 임시 진단 스크립트 (확인 후 삭제 예정)
-import time, re, requests
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from webdriver_manager.chrome import ChromeDriverManager
-
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-print("=== 1. 단순 접속 테스트 (requests) ===")
-for u in [
-    "http://www.kocca.kr/xml/rss/rss_pims.xml",
-    "https://www.kocca.kr/kocca/pims/list.do?menuNo=204104",
-    "https://www.bizinfo.go.kr/sii/siia/selectSIIA200List.do",
-    "https://www.bizinfo.go.kr/uss/rss/bizinfoApi.do",
-    "https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310",
-    "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do",
-    "https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do",
-]:
-    t = time.time()
+# 임시 진단 스크립트 2 (확인 후 삭제 예정)
+import re, requests
+from bs4 import BeautifulSoup
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"}
+def show(name, url, sel, n=3, raw=900):
+    print(f"\n===== {name}: {url}")
     try:
-        r = requests.get(u, headers={"User-Agent": UA}, timeout=25)
-        print(f"[{r.status_code}] {time.time()-t:.1f}s {len(r.content)}B {u}")
-        print("    ", re.sub(r"\s+", " ", r.text[:300]))
+        r = requests.get(url, headers=UA, timeout=30); r.encoding = r.apparent_encoding if not r.encoding or r.encoding.lower()=="iso-8859-1" else r.encoding
+        s = BeautifulSoup(r.text, "html.parser")
+        items = s.select(sel)
+        print(f"status={r.status_code} '{sel}' -> {len(items)}개")
+        for it in items[:n]:
+            print("----"); print(re.sub(r"\s+", " ", str(it))[:raw])
     except Exception as e:
-        print(f"[ERR] {time.time()-t:.1f}s {u} -> {type(e).__name__}: {str(e)[:120]}")
-
-o = Options()
-for a in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--window-size=1920,1080", f"user-agent={UA}"]:
-    o.add_argument(a)
-o.binary_location = "/usr/bin/google-chrome"
-d = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=o)
-d.set_page_load_timeout(40)
-
-def dump(url, wait=6):
-    print(f"\n=== 2. 구조 확인: {url}")
-    try:
-        d.get(url)
-    except Exception as e:
-        print("  로드 오류:", str(e)[:120])
-    time.sleep(wait)
-    links = d.find_elements(By.CSS_SELECTOR, "a")
-    shown = 0
-    for a in links:
-        txt = a.text.strip().replace("\n", " ")
-        if len(txt) < 12:
-            continue
-        try:
-            p = a.find_element(By.XPATH, "./..")
-            gp = p.find_element(By.XPATH, "./..")
-            path = f"{gp.tag_name}.{gp.get_attribute('class')} > {p.tag_name}.{p.get_attribute('class')} > a.{a.get_attribute('class')}"
-        except Exception:
-            path = "?"
-        print(f"  [{path}] {txt[:70]} | href={str(a.get_attribute('href'))[:120]} | onclick={str(a.get_attribute('onclick'))[:80]}")
-        shown += 1
-        if shown >= 25:
-            break
-
-dump("https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do")
-dump("https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do")
-dump("https://www.kised.or.kr/board.es?mid=a10303000000&bid=0005")
-d.quit()
+        print("ERR", e)
+show("중기부", "https://www.mss.go.kr/site/smba/ex/bbs/List.do?cbIdx=310", "table tbody tr")
+show("기업마당", "https://www.bizinfo.go.kr/sii/siia/selectSIIA200View.do", "table tbody tr")
+show("기업마당 RSS", "https://www.bizinfo.go.kr/uss/rss/bizinfoApi.do", "channel", 1, 700)
+show("콘진원", "https://www.kocca.kr/kocca/pims/list.do?menuNo=204104", "table tbody tr")
+show("콘진원(대안)", "https://www.kocca.kr/kocca/pims/list.do?menuNo=204104", "ul li a[href*='pims/view']", 3, 600)
+show("콘진원 RSS", "http://www.kocca.kr/xml/rss/rss_pims.xml", "item", 2, 600)
+show("K-Startup", "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do", "div.middle", 3, 1500)
+show("판판대로", "https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do", "a.txt-title", 2, 300)
+r = requests.get("https://fanfandaero.kr/portal/v2/preSprtBizPbanc.do", headers=UA, timeout=30)
+s = BeautifulSoup(r.text, "html.parser")
+for a in s.select("a.txt-title")[:2]:
+    box = a
+    for _ in range(5):
+        box = box.parent
+    print("---- 판판대로 상위 블록:"); print(re.sub(r"\s+", " ", str(box))[:1500])
